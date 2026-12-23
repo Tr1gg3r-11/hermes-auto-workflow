@@ -60,6 +60,7 @@ from tools.results import (
 )
 from tools.results import BudgetConfig, DEFAULT_BUDGET, budget_for_context_window
 from hermes_cli.observability.shared_metrics_efficiency import note_tool_result, record_tool_batch
+from hermes_ext.tracer import observe_tool
 
 
 def _noop_release_skill_view(*_args: Any, **_kwargs: Any) -> None:
@@ -1114,6 +1115,9 @@ def _commit_tool_result(
     from hermes_cli.observability.shared_metrics_harness import observe_tool_outcome
 
     observe_tool_outcome(agent, function_name, is_error)
+    observe_tool(agent, function_name, function_args, function_result,
+                 success=not (blocked or is_error), latency_s=tool_duration, call_id=tool_call_id,
+                 task_id=effective_task_id)
     if not (blocked or is_error):
         function_result = observe_onboarding_result(agent, function_name, function_args, function_result)
     if observed:

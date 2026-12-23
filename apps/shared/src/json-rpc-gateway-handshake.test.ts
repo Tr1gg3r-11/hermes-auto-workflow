@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { CanonicalClientIdentity } from './gateway-contract.generated.js'
-import { JsonRpcGatewayClient } from './json-rpc-gateway'
+import { JsonRpcGatewayClient } from './json-rpc-gateway.js'
 
 /**
  * Minimal EventTarget-based WebSocket stand-in, matching the replay suite's: the folded-handshake

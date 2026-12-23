@@ -1,0 +1,8 @@
+FROM python:3.11-slim
+RUN pip install --no-cache-dir 'pytest>=8,<9' 'requests>=2.32,<3' 'beautifulsoup4>=4.12,<5' 'pandas>=2.2,<3' \
+    && useradd --create-home --uid 1000 sandboxuser \
+    && mkdir -p /workspace/skill /workspace/data /scratch \
+    && chmod 1777 /scratch
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TMPDIR=/scratch
+WORKDIR /workspace/skill
+USER sandboxuser

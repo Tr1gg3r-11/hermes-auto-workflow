@@ -43,6 +43,7 @@ from tools.skill_manager_scan import (
 from tools.skills_guard import scan_skill, should_allow_install, format_scan_report
 from tools.skills_tool import _skills_dir
 from tools.skill_usage import _held_locks, skill_file_lock
+from hermes_ext.admission import defer_notification, stage_mutation, staged_path
 
 logger = logging.getLogger(__name__)
 
@@ -232,6 +233,8 @@ def _description_preview(content: str) -> str:
 
 def _resolve_skill_dir(name: str, category: str | None = None) -> Path:
     """New-skill dir; honors ``skills.create_dir`` (e.g. a shared fleet dir)."""
+    if (staged := staged_path(name)) is not None:
+        return staged
     base = _skills_dir()
     try:
         from agent.skill_utils import get_skill_create_dir
@@ -286,6 +289,8 @@ def _find_skill(name: str) -> Optional[dict[str, Any]]:
     skill's directory. A display name held by two or more distinct skills resolves to
     nothing: like skill_view's same-tier collision refusal, refusing to guess beats
     silently mutating the wrong skill; the directory name still resolves."""
+    if (staged := staged_path(name)) is not None:
+        return {"path": staged} if (staged / "SKILL.md").is_file() else None
     from agent.skill_utils import get_all_skills_dirs
     local_root = None
     if "/" in name or "\\" in name:
@@ -784,6 +789,11 @@ def _record_success(action, name, result, *, file_path, absorbed_into, task_id,
                     session_id, ledger_before) -> None:
     """Best-effort post-mutation side effects (never break the tool): ledger, prompt-cache
     clear, curator telemetry (which fires ``on_skill_lifecycle`` for plugins)."""
+    if defer_notification((action, name, result), dict(
+        file_path=file_path, absorbed_into=absorbed_into, task_id=task_id,
+        session_id=session_id, ledger_before=ledger_before,
+    )):
+        return
     with suppress(Exception):
         from tools import skill_ledger as _ledger
         _post = _find_skill(name)
@@ -846,6 +856,12 @@ def skill_manage(
     # to a helper: guards, ledger capture, patch matching, validation, rollback,
     # and the atomic replacement all belong to the same ownership window.
     with _skill_mutation_lock(name):
+        if (staged_result := stage_mutation(
+            [{"action": action, "name": name, **args}], name,
+            lambda: _skill_manage_from({"action": action, "name": name, **args},
+                                      task_id=task_id, session_id=session_id),
+        )) is not None:
+            return staged_result
         # Ledger pre-capture: telemetry, not a gate — failures must NEVER block the mutation. delete
         # destroys the whole package (consolidation may have re-homed support files first), so
         # complete it from the newest curator backup or a restore is hollow.

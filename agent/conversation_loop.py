@@ -63,6 +63,8 @@ from agent.turn_response_check import check_api_response
 from agent.turn_response_intake import normalize_model_response
 from agent.turn_tool_round import run_tool_round
 from hermes_logging import set_session_context
+from hermes_ext.executor import finish_distilled_turn
+from hermes_ext.tracer import trace_turn
 from tools.skill_provenance import set_current_write_origin
 from utils import base_url_host_matches
 from session_rules.turns import (
@@ -1607,7 +1609,8 @@ def _finalize_from_state(agent: Any, s: _LoopState) -> dict[str, Any]:
     })
 
 
-def _turn_without_loop(agent: Any, s: _LoopState, block_message: str) -> Optional[dict[str, Any]]:
+def _turn_without_loop(agent: Any, s: _LoopState, block_message: str, *, prelude=None,
+                       history=None) -> Optional[dict[str, Any]]:
     """The turn's result when it never enters the generic loop, else None. A ``pre_llm_call``
     veto finalizes with no inference request (the block message closes the transcript pair);
     the opt-in codex app-server runtime runs the whole turn in its subprocess
@@ -1615,7 +1618,9 @@ def _turn_without_loop(agent: Any, s: _LoopState, block_message: str) -> Optiona
     if block_message:
         s.final_response, s._turn_exit_reason = block_message, PRE_LLM_BLOCK_EXIT_REASON
         return _finalize_from_state(agent, s)
-    return _codex_app_server_turn(agent, s) if agent.api_mode == "codex_app_server" else None
+    if agent.api_mode == "codex_app_server":
+        return _codex_app_server_turn(agent, s)
+    return finish_distilled_turn(agent, s, prelude, history, _finalize_from_state)
 
 
 def _codex_app_server_turn(agent: Any, s: Any) -> Optional[dict[str, Any]]:
@@ -1731,7 +1736,9 @@ def _run_conversation_turn(
         max_compression_attempts=getattr(agent, "max_compression_attempts", 3),
         **{f.name: getattr(_ctx, f.name.lstrip("_")) for f in fields(_LoopState) if f.name in _CTX_FIELDS},
     )
-    if (early_result := _turn_without_loop(agent, s, _ctx.plugin_block_message)) is not None:
+    if (early_result := _turn_without_loop(
+        agent, s, _ctx.plugin_block_message, prelude=prelude, history=conversation_history,
+    )) is not None:
         return early_result
 
     _prelude_action, _prelude_result = play_prelude(agent, s, prelude)
@@ -1830,7 +1837,8 @@ def run_conversation(
     agent._voice_review_reasoning = None
     # Images attached natively to this user turn stay visible to vision_analyze for the turn, so
     # it does not embed the same pixels a second time into the same request (#76411).
-    with native_turn_images(user_message), observe_turn_completion(agent) as observation:
+    with (native_turn_images(user_message), observe_turn_completion(agent) as observation,
+          trace_turn(agent, user_message, task_id) as extension_trace):
         try:
             result = _run_conversation_turn(
                 agent,
@@ -1854,6 +1862,8 @@ def run_conversation(
             # person types into keeps its budget of keep-alives while idle (prompt_cache_lifecycle).
             end_turn_prompt_cache_warming(agent)
         observation.result = result
+        if extension_trace is not None:
+            extension_trace.result = result
     fence_result_reply(result)
     # Joined before settle_held_final so a held transform sees the lead, unless a collapsed partial already ran it.
     from agent.primary_auth_fallback import lead_failed_turn_with_primary_auth

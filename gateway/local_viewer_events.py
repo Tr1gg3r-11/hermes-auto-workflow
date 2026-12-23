@@ -16,11 +16,13 @@ import logging
 import time
 
 from gateway import local_desktop_ui
+from hermes_ext.events import session_learning_notifier
 
 logger = logging.getLogger(__name__)
 
 # Attributes ``wire`` may overwrite on the cached agent for one local-viewer turn.
 _TURN_ATTRS = ("tool_gen_callback", "_print_fn", "thinking_callback", "reaction_callback", "reasoning_callback",
+               "_hermes_ext_learning_notify",
                *local_desktop_ui.CALLBACK_ATTRS)
 # Private key in ``wire``'s return value: the desktop window bridge registration ``restore`` releases.
 _DESKTOP_UI_TOKEN = "__desktop_ui_token__"
@@ -40,6 +42,8 @@ def wire(turn, agent) -> dict:
     def print_fn(*args, **kwargs):
         publish("agent.print", {"text": str(kwargs.get("sep", " ")).join(str(a) for a in args)})
     agent._print_fn = print_fn
+    # The learning worker captures this before restore() removes the turn's temporary sinks.
+    agent._hermes_ext_learning_notify = session_learning_notifier(turn, agent)
     # Kawaii spinner text ("" clears it) and hearts; neither changes what the provider is sent.
     agent.thinking_callback = lambda text: publish("thinking.delta", {"text": str(text or "")})
     agent.reaction_callback = lambda kind: publish("reaction", {"kind": str(kind or "")})

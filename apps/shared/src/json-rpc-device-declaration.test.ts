@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { UserDeviceDescriptor } from './gateway-contract.generated.js'
-import { JsonRpcGatewayClient } from './json-rpc-gateway'
+import { JsonRpcGatewayClient } from './json-rpc-gateway.js'
 
 class FakeWebSocket extends EventTarget {
   static OPEN = 1
